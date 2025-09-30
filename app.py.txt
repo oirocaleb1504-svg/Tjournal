@@ -1,0 +1,334 @@
+/*
+TradeZella-style Trade Journal
+Single-file React component (default export)
+
+Features:
+- Add / edit / delete trade entries
+- Persistent storage in localStorage
+- Summary: trades, wins, losses, win rate, total P/L
+- CSV export & import
+- Simple responsive Tailwind layout inspired by TradeZella's clean UI
+
+How to use:
+1. Create a React app (Vite / Create React App).
+2. Install Tailwind and configure it (or use a Tailwind-ready starter).
+3. Drop this file into your project (e.g. src/components/TradeJournal.jsx) and import it into a page.
+4. No other dependencies required.
+
+Notes: This file keeps styling minimal and Tailwind-first so you can easily tweak the look to match TradeZella more closely.
+*/
+
+import React, { useEffect, useState } from "react";
+
+const STORAGE_KEY = "tradezella_like_journal_v1";
+
+function formatNumber(n) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "0";
+  return Number(n).toFixed(2);
+}
+
+function uid() {
+  return Math.random().toString(36).slice(2, 9);
+}
+
+export default function TradeJournal() {
+  const [trades, setTrades] = useState([]);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    symbol: "",
+    direction: "Long",
+    entry: "",
+    exit: "",
+    size: "",
+    pl: "",
+    notes: "",
+  });
+
+  useEffect(() => {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      try {
+        setTrades(JSON.parse(raw));
+      } catch (e) {
+        console.error("Failed to parse saved trades", e);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trades));
+  }, [trades]);
+
+  function resetForm() {
+    setForm({
+      date: new Date().toISOString().slice(0, 10),
+      symbol: "",
+      direction: "Long",
+      entry: "",
+      exit: "",
+      size: "",
+      pl: "",
+      notes: "",
+    });
+    setEditingId(null);
+  }
+
+  function handleChange(e) {
+    const { name, value } = e.target;
+    setForm((s) => ({ ...s, [name]: value }));
+  }
+
+  function handleAddOrUpdate(e) {
+    e.preventDefault();
+    const parsed = {
+      ...form,
+      entry: parseFloat(form.entry) || 0,
+      exit: parseFloat(form.exit) || 0,
+      size: parseFloat(form.size) || 0,
+      pl: parseFloat(form.pl) || (parseFloat(form.exit) - parseFloat(form.entry)) * (parseFloat(form.size) || 0),
+    };
+
+    if (editingId) {
+      setTrades((t) => t.map((tr) => (tr.id === editingId ? { ...tr, ...parsed } : tr)));
+    } else {
+      setTrades((t) => [{ id: uid(), createdAt: Date.now(), ...parsed }, ...t]);
+    }
+
+    resetForm();
+  }
+
+  function handleEdit(id) {
+    const tr = trades.find((x) => x.id === id);
+    if (!tr) return;
+    setEditingId(id);
+    setForm({
+      date: tr.date,
+      symbol: tr.symbol,
+      direction: tr.direction,
+      entry: tr.entry,
+      exit: tr.exit,
+      size: tr.size,
+      pl: tr.pl,
+      notes: tr.notes,
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleDelete(id) {
+    if (!confirm("Delete this trade?")) return;
+    setTrades((t) => t.filter((x) => x.id !== id));
+  }
+
+  function exportCSV() {
+    const header = ["date,symbol,direction,entry,exit,size,pl,notes"].join("\n");
+    const rows = trades.map((r) => [r.date, r.symbol, r.direction, r.entry, r.exit, r.size, r.pl, '"' + (r.notes || "") + '"'].join(","));
+    const csv = [header, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `trade-journal-${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importCSV(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = reader.result;
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      // Assume first line is header
+      const data = lines.slice(1).map((ln) => {
+        // naive split, won't handle commas inside notes well but ok for basic import
+        const parts = ln.split(",");
+        return {
+          id: uid(),
+          date: parts[0] || new Date().toISOString().slice(0,10),
+          symbol: parts[1] || "",
+          direction: parts[2] || "Long",
+          entry: parseFloat(parts[3]) || 0,
+          exit: parseFloat(parts[4]) || 0,
+          size: parseFloat(parts[5]) || 0,
+          pl: parseFloat(parts[6]) || 0,
+          notes: parts.slice(7).join(",").replace(/^"|"$/g, "") || "",
+        };
+      });
+      setTrades((t) => [...data.reverse(), ...t]);
+    };
+    reader.readAsText(file);
+  }
+
+  // summary calculations
+  const totalTrades = trades.length;
+  const totalPL = trades.reduce((s, t) => s + (parseFloat(t.pl) || 0), 0);
+  const wins = trades.filter((t) => parseFloat(t.pl) > 0).length;
+  const losses = trades.filter((t) => parseFloat(t.pl) <= 0).length;
+  const winRate = totalTrades ? Math.round((wins / totalTrades) * 100 * 10) / 10 : 0;
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6 sm:p-10">
+      <div className="max-w-6xl mx-auto">
+        <header className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">TradeZella-style Trade Journal</h1>
+            <p className="text-sm text-gray-600 mt-1">Log your trades, track performance, export CSV. Simple and fast.</p>
+          </div>
+          <div className="flex gap-3">
+            <button onClick={exportCSV} className="btn-primary inline-flex items-center px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">Export CSV</button>
+            <label className="inline-flex items-center px-4 py-2 rounded-lg bg-white border cursor-pointer">
+              <input type="file" accept="text/csv" className="hidden" onChange={(e) => e.target.files && importCSV(e.target.files[0])} />
+              Import CSV
+            </label>
+            <button onClick={() => { if(confirm('Clear all trades?')) { setTrades([]); } }} className="inline-flex items-center px-4 py-2 rounded-lg bg-red-50 text-red-600 border border-red-100">Clear</button>
+          </div>
+        </header>
+
+        {/* form + summary */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onSubmit={handleAddOrUpdate} className="col-span-2 bg-white p-4 rounded-2xl shadow">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs font-medium text-gray-600">Date</label>
+                <input name="date" value={form.date} onChange={handleChange} type="date" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" required />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600">Symbol</label>
+                <input name="symbol" value={form.symbol} onChange={handleChange} placeholder="EURUSD, AAPL, NAS100" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600">Direction</label>
+                <select name="direction" value={form.direction} onChange={handleChange} className="mt-1 block w-full rounded-md border-gray-200 shadow-sm">
+                  <option>Long</option>
+                  <option>Short</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-3">
+              <div>
+                <label className="text-xs font-medium text-gray-600">Entry</label>
+                <input name="entry" value={form.entry} onChange={handleChange} placeholder="Entry price" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600">Exit</label>
+                <input name="exit" value={form.exit} onChange={handleChange} placeholder="Exit price" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600">Size / Lots</label>
+                <input name="size" value={form.size} onChange={handleChange} placeholder="0.01" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600">P/L (optional)</label>
+                <input name="pl" value={form.pl} onChange={handleChange} placeholder="Profit or Loss" className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" />
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <label className="text-xs font-medium text-gray-600">Notes</label>
+              <textarea name="notes" value={form.notes} onChange={handleChange} rows={3} className="mt-1 block w-full rounded-md border-gray-200 shadow-sm" placeholder="Why you took the trade, emotion, exit plan, lessons..." />
+            </div>
+
+            <div className="mt-4 flex gap-3">
+              <button type="submit" className="px-4 py-2 rounded-lg bg-green-600 text-white">{editingId ? 'Update Trade' : 'Add Trade'}</button>
+              <button type="button" onClick={resetForm} className="px-4 py-2 rounded-lg bg-gray-100">Reset</button>
+            </div>
+          </form>
+
+          <aside className="bg-white p-4 rounded-2xl shadow space-y-4">
+            <div>
+              <h3 className="text-sm text-gray-500">Summary</h3>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <div className="text-xs text-gray-500">Total Trades</div>
+                  <div className="text-xl font-semibold">{totalTrades}</div>
+                </div>
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <div className="text-xs text-gray-500">Win Rate</div>
+                  <div className="text-xl font-semibold">{winRate}%</div>
+                </div>
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <div className="text-xs text-gray-500">Wins</div>
+                  <div className="text-xl font-semibold">{wins}</div>
+                </div>
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <div className="text-xs text-gray-500">Losses</div>
+                  <div className="text-xl font-semibold">{losses}</div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-sm text-gray-500">P/L</h3>
+              <div className="mt-2">
+                <div className="text-xs text-gray-500">Total P/L</div>
+                <div className={`text-2xl font-bold ${totalPL >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatNumber(totalPL)}</div>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-sm text-gray-500">Quick actions</h3>
+              <div className="mt-2 flex flex-col gap-2">
+                <button onClick={() => { setForm((f) => ({ ...f, notes: (f.notes || "") + '\nTagged: review' })); }} className="px-3 py-2 rounded-lg bg-yellow-50">Tag last note</button>
+                <button onClick={() => { const snapshot = JSON.stringify(trades); navigator.clipboard.writeText(snapshot); alert('Copied JSON snapshot to clipboard'); }} className="px-3 py-2 rounded-lg bg-gray-100">Copy JSON snapshot</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        {/* trades list */}
+        <div className="mt-6 bg-white p-4 rounded-2xl shadow">
+          <h2 className="text-lg font-semibold mb-4">Trades</h2>
+          {trades.length === 0 ? (
+            <div className="text-gray-500">No trades yet — add your first trade above.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm table-auto">
+                <thead>
+                  <tr className="text-left text-gray-500">
+                    <th className="p-2">Date</th>
+                    <th className="p-2">Symbol</th>
+                    <th className="p-2">Dir</th>
+                    <th className="p-2">Entry</th>
+                    <th className="p-2">Exit</th>
+                    <th className="p-2">Size</th>
+                    <th className="p-2">P/L</th>
+                    <th className="p-2">Notes</th>
+                    <th className="p-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trades.map((t) => (
+                    <tr key={t.id} className="border-t">
+                      <td className="p-2 align-top">{t.date}</td>
+                      <td className="p-2 align-top font-medium">{t.symbol}</td>
+                      <td className="p-2 align-top">{t.direction}</td>
+                      <td className="p-2 align-top">{t.entry}</td>
+                      <td className="p-2 align-top">{t.exit}</td>
+                      <td className="p-2 align-top">{t.size}</td>
+                      <td className={`p-2 align-top font-semibold ${parseFloat(t.pl) >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatNumber(t.pl)}</td>
+                      <td className="p-2 align-top leading-tight max-w-xs truncate">{t.notes}</td>
+                      <td className="p-2 align-top">
+                        <div className="flex gap-2">
+                          <button onClick={() => handleEdit(t.id)} className="px-2 py-1 rounded bg-blue-50 text-blue-600">Edit</button>
+                          <button onClick={() => handleDelete(t.id)} className="px-2 py-1 rounded bg-red-50 text-red-600">Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <footer className="mt-6 text-sm text-gray-500">Made with ❤️ — inspired by TradeZella. Need CSV templates or extra analytics? Ask and I'll add them.</footer>
+      </div>
+    </div>
+  );
+}
